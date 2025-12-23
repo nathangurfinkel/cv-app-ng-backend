@@ -4,7 +4,7 @@ CV-related API routes.
 import json
 import os
 from fastapi import APIRouter, HTTPException, UploadFile, File
-from ..models.request_models import CVRequest, ExtractCVRequest, RephraseRequest
+from ..models.request_models import CVRequest, ExtractCVRequest, RephraseRequest, TemplateRecommendationRequest
 from ..services.ai_service import AIService
 from ..services.vectorstore_service import VectorstoreService
 from ..services.evaluation_service import EvaluationService
@@ -229,4 +229,34 @@ async def rephrase_cv_section(request: RephraseRequest):
 
     except Exception as e:
         print_step("CV Section Rephrase Error", str(e), "error")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/recommend-template")
+async def recommend_template(request: TemplateRecommendationRequest):
+    """
+    Recommend the best CV template format based on job description and CV data.
+    """
+    print_step("Template Recommendation Request", {
+        "job_description_length": len(request.job_description),
+        "cv_data_keys": list(request.cv_data.keys()) if request.cv_data else [],
+        "experience_count": len(request.cv_data.get('experience', [])) if request.cv_data else 0
+    }, "input")
+
+    try:
+        # Use AI service to recommend template
+        recommendation = await ai_service.recommend_template(
+            request.job_description,
+            request.cv_data
+        )
+        
+        print_step("Template Recommendation Complete", {
+            "recommended_template": recommendation.get("recommended_template"),
+            "confidence_score": recommendation.get("confidence_score"),
+            "has_alternatives": len(recommendation.get("alternatives", [])) > 0
+        }, "output")
+        
+        return recommendation
+
+    except Exception as e:
+        print_step("Template Recommendation Error", str(e), "error")
         raise HTTPException(status_code=500, detail=str(e))

@@ -358,6 +358,80 @@ class AIService:
             print(f"Error evaluating CV: {e}")
             raise Exception(f"Failed to evaluate CV: {str(e)}")
 
+    async def evaluate_with_persona(self, persona: str, job_description: str, cv_content: str) -> Dict[str, Any]:
+        """
+        Evaluate CV with a specific persona.
+        
+        Args:
+            persona: The persona to use for evaluation
+            job_description: The job description to evaluate against
+            cv_content: The CV content to evaluate
+            
+        Returns:
+            Evaluation results from the specific persona
+        """
+        try:
+            prompt = f"""
+            You are {persona}. Evaluate this CV for the given job description.
+            
+            Job Description:
+            {job_description}
+            
+            CV Content:
+            {cv_content}
+            
+            Please provide:
+            1. Overall score (1-10)
+            2. Strengths
+            3. Areas for improvement
+            4. Recommendation (Hire/Maybe/No)
+            
+            Return your response in JSON format with the following structure:
+            {{
+                "score": <number between 1-10>,
+                "strengths": "<list of strengths>",
+                "improvements": "<list of areas for improvement>",
+                "recommendation": "<Hire/Maybe/No>",
+                "reasoning": "<brief explanation of your evaluation>"
+            }}
+            """
+            
+            response = self.client.chat.completions.create(
+                model="gpt-4",
+                messages=[
+                    {"role": "system", "content": f"You are {persona}. Provide detailed, professional CV evaluations."},
+                    {"role": "user", "content": prompt}
+                ],
+                max_tokens=500,
+                temperature=0.7
+            )
+            
+            content = response.choices[0].message.content.strip()
+            
+            # Try to parse JSON response
+            try:
+                import json
+                return json.loads(content)
+            except json.JSONDecodeError:
+                # If JSON parsing fails, return a structured response
+                return {
+                    "score": 7,  # Default score
+                    "strengths": "Evaluation completed",
+                    "improvements": "See detailed feedback",
+                    "recommendation": "Maybe",
+                    "reasoning": content
+                }
+            
+        except Exception as e:
+            print(f"Error evaluating CV with persona {persona}: {e}")
+            return {
+                "score": 0,
+                "strengths": "Error in evaluation",
+                "improvements": "Unable to evaluate",
+                "recommendation": "No",
+                "reasoning": f"Error: {str(e)}"
+            }
+
     async def rephrase_cv_section(self, section_content: str, section_type: str, job_description: str) -> str:
         """
         Rephrase a specific CV section to better fit the target job.
@@ -419,6 +493,157 @@ class AIService:
         except Exception as e:
             print(f"Error rephrasing CV section: {e}")
             raise Exception(f"Failed to rephrase CV section: {str(e)}")
+
+    async def recommend_template(self, job_description: str, cv_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Recommend the best CV template format based on job description and CV data.
+        
+        Args:
+            job_description: The job description to analyze
+            cv_data: The structured CV data
+            
+        Returns:
+            Template recommendation with explanation
+        """
+        try:
+            # Extract key information from CV data
+            experience_count = len(cv_data.get('experience', []))
+            has_linear_career = self._analyze_career_progression(cv_data.get('experience', []))
+            has_employment_gaps = self._detect_employment_gaps(cv_data.get('experience', []))
+            is_career_changer = self._detect_career_change(cv_data.get('experience', []))
+            skills_strength = len(cv_data.get('skills', {}).get('technical', [])) + len(cv_data.get('skills', {}).get('soft', []))
+            projects_count = len(cv_data.get('projects', []))
+            
+            prompt = f"""
+            You are an expert CV consultant. Based on the job description and CV data, recommend the best CV template format.
+            
+            Job Description:
+            {job_description}
+            
+            CV Analysis:
+            - Experience entries: {experience_count}
+            - Linear career progression: {has_linear_career}
+            - Employment gaps detected: {has_employment_gaps}
+            - Career change detected: {is_career_changer}
+            - Skills strength: {skills_strength} total skills
+            - Projects count: {projects_count}
+            
+            Available CV formats:
+            1. REVERSE-CHRONOLOGICAL: Traditional format focusing on work history in reverse chronological order. Best for candidates with solid, linear work history and clear career progression.
+            2. FUNCTIONAL: Skills-based format emphasizing abilities over work history. Best for career changers, those with employment gaps, or diverse non-linear career paths.
+            3. COMBINATION: Hybrid format combining skills emphasis with chronological work history. Best for experienced professionals who want to showcase specific skills while providing clear work history.
+            
+            Consider these factors:
+            - Job requirements and industry standards
+            - Candidate's career history and progression
+            - Presence of employment gaps or career changes
+            - Strength of technical skills vs work experience
+            - Industry expectations (e.g., tech vs traditional corporate)
+            
+            Return your recommendation in JSON format:
+            {{
+                "recommended_template": "reverse-chronological|functional|combination",
+                "confidence_score": <number between 0-100>,
+                "reasoning": "<detailed explanation of why this format is best>",
+                "format_explanation": "<brief explanation of what this format emphasizes>",
+                "alternatives": [
+                    {{
+                        "template": "template_name",
+                        "reason": "<why this could also work>"
+                    }}
+                ]
+            }}
+            """
+            
+            response = self.client.chat.completions.create(
+                model="gpt-4",
+                messages=[
+                    {"role": "system", "content": "You are an expert CV consultant with deep knowledge of different CV formats and their optimal use cases. Provide detailed, professional recommendations."},
+                    {"role": "user", "content": prompt}
+                ],
+                max_tokens=800,
+                temperature=0.3
+            )
+            
+            content = response.choices[0].message.content.strip()
+            
+            # Parse JSON response
+            import json
+            if content.startswith("```json"):
+                content = content[7:]
+            if content.endswith("```"):
+                content = content[:-3]
+            
+            return json.loads(content)
+            
+        except Exception as e:
+            print(f"Error recommending template: {e}")
+            # Return default recommendation
+            return {
+                "recommended_template": "combination",
+                "confidence_score": 50,
+                "reasoning": "Unable to analyze CV data properly. Combination format is recommended as it works well for most candidates.",
+                "format_explanation": "Combines skills emphasis with chronological work history for maximum flexibility.",
+                "alternatives": [
+                    {
+                        "template": "reverse-chronological",
+                        "reason": "Good for candidates with strong work history"
+                    },
+                    {
+                        "template": "functional",
+                        "reason": "Good for career changers or those with employment gaps"
+                    }
+                ]
+            }
+    
+    def _analyze_career_progression(self, experience: List[Dict[str, Any]]) -> bool:
+        """Analyze if the career shows linear progression."""
+        if len(experience) < 2:
+            return True
+        
+        # Simple heuristic: check if job titles show progression
+        titles = [job.get('role', '').lower() for job in experience]
+        
+        # Look for progression indicators
+        progression_keywords = ['senior', 'lead', 'manager', 'director', 'principal', 'architect']
+        junior_keywords = ['junior', 'associate', 'assistant', 'intern', 'trainee']
+        
+        has_senior_roles = any(keyword in ' '.join(titles) for keyword in progression_keywords)
+        has_junior_roles = any(keyword in ' '.join(titles) for keyword in junior_keywords)
+        
+        return has_senior_roles and has_junior_roles
+    
+    def _detect_employment_gaps(self, experience: List[Dict[str, Any]]) -> bool:
+        """Detect if there are significant employment gaps."""
+        if len(experience) < 2:
+            return False
+        
+        # This is a simplified check - in a real implementation, you'd parse dates properly
+        # For now, we'll assume gaps exist if there are fewer than expected years of experience
+        return len(experience) < 3  # Simplified heuristic
+    
+    def _detect_career_change(self, experience: List[Dict[str, Any]]) -> bool:
+        """Detect if there's been a career change."""
+        if len(experience) < 2:
+            return False
+        
+        # Look for different industries or job functions
+        companies = [job.get('company', '').lower() for job in experience]
+        roles = [job.get('role', '').lower() for job in experience]
+        
+        # Simple heuristic: if roles are very different, it might be a career change
+        role_keywords = set()
+        for role in roles:
+            if 'developer' in role or 'engineer' in role:
+                role_keywords.add('tech')
+            elif 'manager' in role or 'director' in role:
+                role_keywords.add('management')
+            elif 'analyst' in role or 'consultant' in role:
+                role_keywords.add('analyst')
+            elif 'sales' in role or 'marketing' in role:
+                role_keywords.add('business')
+        
+        return len(role_keywords) > 1
 
 
 # Global instance

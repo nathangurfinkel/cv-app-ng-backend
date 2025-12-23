@@ -28,3 +28,8 @@ class RephraseRequest(BaseModel):
     section_content: str
     section_type: str
     job_description: str
+
+class TemplateRecommendationRequest(BaseModel):
+    """Template recommendation request model."""
+    job_description: str
+    cv_data: Dict[str, Any]
